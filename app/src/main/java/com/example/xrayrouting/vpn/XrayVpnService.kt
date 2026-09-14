@@ -47,7 +47,8 @@ class XrayVpnService : VpnService() {
             val tunFd = vpnInterface!!.fd
             val processFinder = ProcessFinderBridge(this)
             val xray = XrayEngineImpl(processFinder)
-            val config = XrayConfig.generate(app.appRepository.observedApps.value, tunFd, app.subscriptionRepository.selectedNode())
+            val selectedNode = app.subscriptionRepository.selectedNode() ?: error("请先选择代理节点")
+            val config = XrayConfig.generate(app.appRepository.observedApps.value, tunFd, selectedNode)
             xray.start(config, tunFd) { uid -> app.appRepository.observeUid(uid) }.getOrThrow()
             engine = xray
             updateNotification("VPN connected")
@@ -70,7 +71,8 @@ class XrayVpnService : VpnService() {
             val fd = vpnInterface?.fd ?: error("TUN is not available")
             currentEngine.stop()
             val next = XrayEngineImpl(ProcessFinderBridge(this))
-            next.start(XrayConfig.generate(app.appRepository.observedApps.value, fd, app.subscriptionRepository.selectedNode()), fd) { uid -> app.appRepository.observeUid(uid) }.getOrThrow()
+            val selectedNode = app.subscriptionRepository.selectedNode() ?: error("请先选择代理节点")
+            next.start(XrayConfig.generate(app.appRepository.observedApps.value, fd, selectedNode), fd) { uid -> app.appRepository.observeUid(uid) }.getOrThrow()
             engine = next
             app.updateVpnState(VpnUiState(VpnStatus.RUNNING, "Routing reloaded"))
         }.onFailure { error ->

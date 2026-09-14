@@ -14,10 +14,14 @@ private val Context.routingDataStore by preferencesDataStore(name = "routing_pol
 class RoutingRepository(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.IO)
 
-    fun modeFor(uid: Int): RoutingMode = runCatching {
+    fun modeFor(uid: Int, default: RoutingMode = RoutingMode.DIRECT): RoutingMode = runCatching {
         val value = kotlinx.coroutines.runBlocking { context.routingDataStore.data.first()[intPreferencesKey("uid_$uid")] }
-        if (value == 1) RoutingMode.PROXY else RoutingMode.DIRECT
-    }.getOrDefault(RoutingMode.DIRECT)
+        when (value) {
+            1 -> RoutingMode.PROXY
+            0 -> RoutingMode.DIRECT
+            else -> default
+        }
+    }.getOrDefault(default)
 
     fun setMode(uid: Int, mode: RoutingMode) {
         scope.launch {

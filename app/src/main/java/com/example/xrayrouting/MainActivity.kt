@@ -2,6 +2,7 @@ package com.example.xrayrouting
 
 import android.app.Activity
 import android.content.Intent
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,8 +13,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,6 +29,7 @@ import com.example.xrayrouting.routing.RoutingMode
 import com.example.xrayrouting.subscription.SubscriptionNode
 import com.example.xrayrouting.vpn.VpnStatus
 import com.example.xrayrouting.vpn.XrayVpnService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -48,22 +50,49 @@ class MainActivity : ComponentActivity() {
                 val url by app.subscriptionRepository.url.collectAsState()
                 val selectedNodeId by app.subscriptionRepository.selectedId.collectAsState()
                 val selected = selectedUid?.let { uid -> observedApps.firstOrNull { it.uid == uid } }
-                if (selected == null) HomeScreen(vpnState.status, vpnState.message, observedApps, nodes, url, selectedNodeId,
+                if (selected == null) HomeScreen(vpnState, observedApps, nodes, url, selectedNodeId,
                     ::toggleVpn, { selectedUid = it }, ::updateSubscription, ::selectSubscriptionNode)
                 else AppDetailScreen(selected, ::changeRouting) { selectedUid = null }
+            }
+        }
+        lifecycleScope.launch {
+            var lastRx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
+            var lastTx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
+            while (true) {
+                delay(1000)
+                val rx = TrafficStats.getTotalRxBytes().coerceAtLeast(lastRx)
+                val tx = TrafficStats.getTotalTxBytes().coerceAtLeast(lastTx)
+                val state = app.vpnState.value
+                app.updateVpnState(state.copy(
+                    downloadBytesPerSecond = if (state.status == VpnStatus.RUNNING) rx - lastRx else 0,
+                    uploadBytesPerSecond = if (state.status == VpnStatus.RUNNING) tx - lastTx else 0,
+                ))
+                lastRx = rx
+                lastTx = tx
             }
         }
     }
 
     private fun toggleVpn() {
         if (app.vpnState.value.status == VpnStatus.RUNNING) startService(Intent(this, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP))
-        else { val intent = VpnService.prepare(this); if (intent == null) startVpnService() else vpnPermission.launch(intent) }
+        else if (app.subscriptionRepository.selectedNode() == null) {
+            app.updateVpnState(app.vpnState.value.copy(status = VpnStatus.ERROR, message = "请先选择代理节点"))
+        } else {
+            val intent = VpnService.prepare(this)
+            if (intent == null) startVpnService() else vpnPermission.launch(intent)
+        }
     }
-    private fun startVpnService() = androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, XrayVpnService::class.java))
+    private fun startVpnService() {
+        if (app.subscriptionRepository.selectedNode() == null) {
+            app.updateVpnState(app.vpnState.value.copy(status = VpnStatus.ERROR, message = "请先选择代理节点"))
+            return
+        }
+        androidx.core.content.ContextCompat.startForegroundService(this, Intent(this, XrayVpnService::class.java))
+    }
     private fun updateSubscription(url: String) {
         lifecycleScope.launch {
             app.subscriptionRepository.update(url).onSuccess { count ->
-                app.updateVpnState(app.vpnState.value.copy(message = "已更新 $count 个节点"))
+                app.updateVpnState(app.vpnState.value.copy(message = "已更新 $count 个节点，已选择第一个节点"))
                 if (app.vpnState.value.status == VpnStatus.RUNNING) startService(Intent(this@MainActivity, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_RELOAD))
             }.onFailure { app.updateVpnState(app.vpnState.value.copy(message = it.message ?: "订阅更新失败")) }
         }
@@ -80,14 +109,24 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeScreen(status: VpnStatus, message: String?, apps: List<ObservedApp>, nodes: List<SubscriptionNode>, url: String,
+private fun HomeScreen(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: List<ObservedApp>, nodes: List<SubscriptionNode>, url: String,
     selectedNodeId: Int?, onToggle: () -> Unit, onSelect: (Int) -> Unit, onUpdate: (String) -> Unit, onSelectNode: (Int) -> Unit) {
     var subscriptionUrl by remember(url) { mutableStateOf(url) }
     Scaffold(topBar = { TopAppBar(title = { Text("Xray VPN") }) }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
-            Text("VPN: ${status.name}", style = MaterialTheme.typography.titleMedium)
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
-            Button(onClick = onToggle, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text(if (status == VpnStatus.RUNNING) "Stop VPN" else "Start VPN") }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text("VPN: ${vpnState.status.name}", style = MaterialTheme.typography.titleMedium)
+            vpnState.message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
+            Button(onClick = onToggle, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text(if (vpnState.status == VpnStatus.RUNNING) "Stop VPN" else "Start VPN") }
+
+            val totalConnections = apps.sumOf { it.connectionCount }
+            val activeApps = apps.count { System.currentTimeMillis() - it.lastSeen < 10_000 }
+            StatusPanel(activeApps, totalConnections, vpnState.downloadBytesPerSecond, vpnState.uploadBytesPerSecond)
 
             Text("Subscription", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(subscriptionUrl, { subscriptionUrl = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -95,8 +134,8 @@ private fun HomeScreen(status: VpnStatus, message: String?, apps: List<ObservedA
             Button(onClick = { onUpdate(subscriptionUrl) }, enabled = subscriptionUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Update Subscription") }
             if (nodes.isNotEmpty()) {
                 Text("Nodes (${nodes.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                LazyColumn(Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(nodes, key = { it.id }) { node ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    nodes.forEach { node ->
                         Card(Modifier.fillMaxWidth().clickable { onSelectNode(node.id) }) {
                             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = node.id == selectedNodeId, onClick = { onSelectNode(node.id) })
@@ -107,9 +146,43 @@ private fun HomeScreen(status: VpnStatus, message: String?, apps: List<ObservedA
                 }
             }
             Text("Observed Apps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(apps, key = { it.uid }) { app -> AppRow(app, onSelect) } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { apps.forEach { app -> AppRow(app, onSelect) } }
         }
     }
+}
+
+@Composable
+private fun StatusPanel(activeApps: Int, totalConnections: Long, download: Long, upload: Long) {
+    Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Live Status", style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("Active Apps", activeApps.toString(), Modifier.weight(1f))
+                Metric("Connections", totalConnections.toString(), Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("↓ Download", formatRate(download), Modifier.weight(1f))
+                Metric("↑ Upload", formatRate(upload), Modifier.weight(1f))
+            }
+            Text("Speed is sampled from device network traffic; connections are observed by Xray.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(modifier, tonalElevation = 2.dp) {
+        Column(Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+private fun formatRate(bytesPerSecond: Long): String = when {
+    bytesPerSecond >= 1024 * 1024 -> String.format("%.1f MB/s", bytesPerSecond / 1024.0 / 1024.0)
+    bytesPerSecond >= 1024 -> String.format("%.1f KB/s", bytesPerSecond / 1024.0)
+    else -> "$bytesPerSecond B/s"
 }
 
 @Composable private fun AppRow(app: ObservedApp, onSelect: (Int) -> Unit) {

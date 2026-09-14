@@ -8,6 +8,7 @@ import org.json.JSONObject
 
 object XrayConfig {
     fun generate(apps: List<ObservedApp>, tunFd: Int, node: SubscriptionNode?): String {
+        require(node != null) { "No proxy node selected" }
         val proxyUids = JSONArray()
         val directUids = JSONArray()
         apps.forEach { app -> if (app.routingMode == RoutingMode.PROXY) proxyUids.put(app.uid.toString()) else directUids.put(app.uid.toString()) }
@@ -16,8 +17,9 @@ object XrayConfig {
         if (directUids.length() > 0) rules.put(JSONObject().apply { put("type", "field"); put("process", directUids); put("outboundTag", "direct") })
 
         val outbounds = JSONArray()
+        // Put proxy first so traffic without a learned UID rule cannot silently bypass the proxy.
+        outbounds.put(proxyOutbound(node))
         outbounds.put(JSONObject().apply { put("tag", "direct"); put("protocol", "freedom") })
-        outbounds.put(node?.let(::proxyOutbound) ?: JSONObject().apply { put("tag", "proxy"); put("protocol", "freedom") })
         outbounds.put(JSONObject().apply { put("tag", "block"); put("protocol", "blackhole") })
 
         return JSONObject().apply {

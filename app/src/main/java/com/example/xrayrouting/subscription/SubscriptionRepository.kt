@@ -2,6 +2,7 @@ package com.example.xrayrouting.subscription
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,10 +31,17 @@ class SubscriptionRepository(private val context: Context) {
         val prefs = context.subscriptionDataStore.data.first()
         _url.value = prefs[stringPreferencesKey("url")] ?: ""
         _nodes.value = decodeNodes(prefs[stringPreferencesKey("nodes")] ?: "[]")
+        val savedId = prefs[intPreferencesKey("selected_id")]
+        _selectedId.value = savedId?.takeIf { id -> _nodes.value.any { it.id == id } } ?: _nodes.value.firstOrNull()?.id
     }
 
     fun select(id: Int) {
-        if (_nodes.value.any { it.id == id }) _selectedId.value = id
+        if (_nodes.value.any { it.id == id }) {
+            _selectedId.value = id
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                context.subscriptionDataStore.edit { it[intPreferencesKey("selected_id")] = id }
+            }
+        }
     }
 
     fun selectedNode(): SubscriptionNode? = _selectedId.value?.let { id -> _nodes.value.firstOrNull { it.id == id } }
@@ -53,9 +62,12 @@ class SubscriptionRepository(private val context: Context) {
                 require(parsed.isNotEmpty()) { "未找到支持的节点（VLESS / VMess / Trojan）" }
                 _url.value = subscriptionUrl.trim()
                 _nodes.value = parsed
+                val selected = _selectedId.value?.takeIf { id -> parsed.any { it.id == id } } ?: parsed.first().id
+                _selectedId.value = selected
                 context.subscriptionDataStore.edit { p ->
                     p[stringPreferencesKey("url")] = _url.value
                     p[stringPreferencesKey("nodes")] = encodeNodes(parsed)
+                    p[intPreferencesKey("selected_id")] = selected
                 }
                 parsed.size
             } finally {

@@ -22,7 +22,8 @@ class AppRepository(context: Context, private val routingRepository: RoutingRepo
             current[index] = app.copy(lastSeen = now, connectionCount = app.connectionCount + 1)
         } else {
             resolver.resolve(uid)?.let { resolved ->
-                current += resolved.copy(routingMode = routingRepository.modeFor(uid))
+                // New traffic should use the proxy by default; users can explicitly switch an app to Direct.
+                current += resolved.copy(routingMode = routingRepository.modeFor(uid, RoutingMode.PROXY))
             }
         }
         _observedApps.value = current.sortedByDescending { it.lastSeen }
