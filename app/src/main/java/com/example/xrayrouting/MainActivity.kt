@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,7 +54,7 @@ class MainActivity : ComponentActivity() {
                 val url by app.subscriptionRepository.url.collectAsState()
                 val selectedNodeId by app.subscriptionRepository.selectedId.collectAsState()
                 val selected = selectedUid?.let { uid -> observedApps.firstOrNull { it.uid == uid } }
-                if (selected == null) HomeScreen(vpnState, observedApps, nodes, url, selectedNodeId,
+                if (selected == null) MainTabs(vpnState, observedApps, nodes, url, selectedNodeId,
                     ::toggleVpn, { selectedUid = it }, ::updateSubscription, ::selectSubscriptionNode)
                 else AppDetailScreen(selected, ::changeRouting) { selectedUid = null }
             }
@@ -112,44 +113,69 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeScreen(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: List<ObservedApp>, nodes: List<SubscriptionNode>, url: String,
+private fun MainTabs(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: List<ObservedApp>, nodes: List<SubscriptionNode>, url: String,
     selectedNodeId: Int?, onToggle: () -> Unit, onSelect: (Int) -> Unit, onUpdate: (String) -> Unit, onSelectNode: (Int) -> Unit) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var subscriptionUrl by remember(url) { mutableStateOf(url) }
-    Scaffold(topBar = { TopAppBar(title = { Text("Xray VPN") }) }) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-        ) {
-            Text("VPN: ${vpnState.status.name}", style = MaterialTheme.typography.titleMedium)
-            vpnState.message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
-            Button(onClick = onToggle, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) { Text(if (vpnState.status == VpnStatus.RUNNING) "Stop VPN" else "Start VPN") }
+    Scaffold(topBar = {
+        TabRow(selectedTabIndex = selectedTab) {
+            listOf("主界面", "状态", "订阅").forEachIndexed { index, title ->
+                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
+            }
+        }
+    }) { padding ->
+        when (selectedTab) {
+            0 -> HomeTab(vpnState, apps, onToggle, onSelect, padding)
+            1 -> StatusTab(vpnState, apps, padding)
+            else -> SubscriptionTab(nodes, subscriptionUrl, { subscriptionUrl = it }, onUpdate, selectedNodeId, onSelectNode, padding)
+        }
+    }
+}
 
-            val totalConnections = apps.sumOf { it.connectionCount }
-            val activeApps = apps.count { System.currentTimeMillis() - it.lastSeen < 10_000 }
-            StatusPanel(activeApps, totalConnections, vpnState.downloadBytesPerSecond, vpnState.uploadBytesPerSecond)
+@Composable
+private fun HomeTab(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: List<ObservedApp>, onToggle: () -> Unit, onSelect: (Int) -> Unit, padding: PaddingValues) {
+    Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
+        Button(onClick = onToggle, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            Text(if (vpnState.status == VpnStatus.RUNNING) "Stop VPN" else "Start VPN")
+        }
+        vpnState.message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp)) }
+        Text("Observed Apps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { apps.forEach { app -> AppRow(app, onSelect) } }
+    }
+}
 
-            Text("Subscription", style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(subscriptionUrl, { subscriptionUrl = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                singleLine = true, label = { Text("Subscription URL") }, placeholder = { Text("https://example.com/subscription") })
-            Button(onClick = { onUpdate(subscriptionUrl) }, enabled = subscriptionUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Update Subscription") }
-            if (nodes.isNotEmpty()) {
-                Text("Nodes (${nodes.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    nodes.forEach { node ->
-                        Card(Modifier.fillMaxWidth().clickable { onSelectNode(node.id) }) {
-                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = node.id == selectedNodeId, onClick = { onSelectNode(node.id) })
-                                Column(Modifier.weight(1f)) { Text(node.name, style = MaterialTheme.typography.titleMedium); Text("${node.protocol.uppercase()} · ${node.address}:${node.port}", style = MaterialTheme.typography.bodySmall) }
-                            }
+@Composable
+private fun StatusTab(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: List<ObservedApp>, padding: PaddingValues) {
+    val totalConnections = apps.sumOf { it.connectionCount }
+    val activeApps = apps.count { System.currentTimeMillis() - it.lastSeen < 10_000 }
+    Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
+        Text("VPN: ${vpnState.status.name}", style = MaterialTheme.typography.titleLarge)
+        vpnState.message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
+        Spacer(Modifier.height(12.dp))
+        StatusPanel(activeApps, totalConnections, vpnState.downloadBytesPerSecond, vpnState.uploadBytesPerSecond)
+    }
+}
+
+@Composable
+private fun SubscriptionTab(nodes: List<SubscriptionNode>, subscriptionUrl: String, onUrlChange: (String) -> Unit, onUpdate: (String) -> Unit,
+    selectedNodeId: Int?, onSelectNode: (Int) -> Unit, padding: PaddingValues) {
+    Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState())) {
+        Text("Subscription", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(subscriptionUrl, onUrlChange, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            singleLine = true, label = { Text("Subscription URL") }, placeholder = { Text("https://example.com/subscription") })
+        Button(onClick = { onUpdate(subscriptionUrl) }, enabled = subscriptionUrl.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Update Subscription") }
+        if (nodes.isNotEmpty()) {
+            Text("Nodes (${nodes.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                nodes.forEach { node ->
+                    Card(Modifier.fillMaxWidth().clickable { onSelectNode(node.id) }) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = node.id == selectedNodeId, onClick = { onSelectNode(node.id) })
+                            Column(Modifier.weight(1f)) { Text(node.name, style = MaterialTheme.typography.titleMedium); Text("${node.protocol.uppercase()} · ${node.address}:${node.port}", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
             }
-            Text("Observed Apps", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(vertical = 8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { apps.forEach { app -> AppRow(app, onSelect) } }
         }
     }
 }
