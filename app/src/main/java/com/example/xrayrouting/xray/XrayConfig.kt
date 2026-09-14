@@ -7,12 +7,23 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object XrayConfig {
+    private const val UID_DISCOVERY_PROBE = "__android_uid_discovery_probe__"
+
     fun generate(apps: List<ObservedApp>, tunFd: Int, node: SubscriptionNode?): String {
         require(node != null) { "No proxy node selected" }
         val proxyUids = JSONArray()
         val directUids = JSONArray()
         apps.forEach { app -> if (app.routingMode == RoutingMode.PROXY) proxyUids.put(app.uid.toString()) else directUids.put(app.uid.toString()) }
         val rules = JSONArray()
+        // ProcessFinder is only called by Xray when at least one routing rule has
+        // a `process` condition. Keep a non-matching probe rule while the app
+        // list is empty; otherwise UID discovery has a chicken-and-egg problem:
+        // no UID means no rule, and no rule means ProcessFinder is never called.
+        rules.put(JSONObject().apply {
+            put("type", "field")
+            put("process", JSONArray().put(UID_DISCOVERY_PROBE))
+            put("outboundTag", "proxy")
+        })
         if (proxyUids.length() > 0) rules.put(JSONObject().apply { put("type", "field"); put("process", proxyUids); put("outboundTag", "proxy") })
         if (directUids.length() > 0) rules.put(JSONObject().apply { put("type", "field"); put("process", directUids); put("outboundTag", "direct") })
 
