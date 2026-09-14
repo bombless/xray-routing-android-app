@@ -3,6 +3,7 @@ package com.example.xrayrouting.xray
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Process
+import android.util.Log
 import libv2ray.ProcessFinder
 import java.net.InetSocketAddress
 
@@ -16,22 +17,43 @@ class ProcessFinderBridge(context: Context) : ProcessFinder {
         destIP: String,
         destPort: Long,
     ): Long {
+        Log.d(TAG, "lookup: network=$network src=$srcIP:$srcPort dest=$destIP:$destPort")
+        Log.d(TAG, "srcPort=$srcPort")
+        Log.d(TAG, "destPort=$destPort")
+        Log.d(TAG, "srcIP=$srcIP")
+        Log.d(TAG, "destIP=$destIP")
         return runCatching {
             val protocol = when (network.lowercase()) {
-                "tcp" -> ProcessFinderProtocol.TCP
-                "udp" -> ProcessFinderProtocol.UDP
-                else -> return@runCatching Process.INVALID_UID.toLong()
+                "tcp" -> ProcessFinderProtocol.TCP.also { Log.d(TAG, "protocol=TCP") }
+                "udp" -> ProcessFinderProtocol.UDP.also { Log.d(TAG, "protocol=UDP") }
+                else -> {
+                    Log.w(TAG, "unsupported network=$network")
+                    Log.w(TAG, "returning INVALID_UID")
+                    return@runCatching Process.INVALID_UID.toLong()
+                }
             }
-            connectivity.getConnectionOwnerUid(
+            Log.d(TAG, "calling ConnectivityManager.getConnectionOwnerUid")
+            val uid = connectivity.getConnectionOwnerUid(
                 protocol.value,
                 InetSocketAddress(srcIP, srcPort.toInt()),
                 InetSocketAddress(destIP, destPort.toInt()),
             ).toLong()
-        }.getOrElse { Process.INVALID_UID.toLong() }
+            Log.d(TAG, "getConnectionOwnerUid SUCCESS uid=$uid")
+            uid
+        }.getOrElse {
+            Log.e(TAG, "getConnectionOwnerUid EXCEPTION type=${it.javaClass.name}")
+            Log.e(TAG, "getConnectionOwnerUid EXCEPTION message=${it.message}")
+            Log.w(TAG, "returning INVALID_UID")
+            Process.INVALID_UID.toLong()
+        }
     }
 
     private enum class ProcessFinderProtocol(val value: Int) {
         TCP(6),
         UDP(17),
+    }
+
+    companion object {
+        private const val TAG = "ProcessFinder"
     }
 }
