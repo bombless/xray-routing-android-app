@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+local.properties
+adb-install.log*
+.tmp-aar/
+.idea/
+*.iml
+third_party/AndroidLibXrayLite/.idea/
+third_party/AndroidLibXrayLite/.gradle/
