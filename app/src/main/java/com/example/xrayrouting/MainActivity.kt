@@ -41,7 +41,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch { app.subscriptionRepository.load() }
+        lifecycleScope.launch {
+            app.appRepository.load()
+            app.subscriptionRepository.load()
+        }
         setContent {
             MaterialTheme {
                 val vpnState by app.vpnState.collectAsState()
@@ -189,7 +192,7 @@ private fun formatRate(bytesPerSecond: Long): String = when {
     val context = LocalContext.current
     val icon = remember(app.packageNames.firstOrNull()) { app.packageNames.firstOrNull()?.let { runCatching { context.packageManager.getApplicationIcon(it).toBitmap(48, 48).asImageBitmap() }.getOrNull() } }
     Card(Modifier.fillMaxWidth().clickable { onSelect(app.uid) }) { Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        icon?.let { Image(bitmap = it, contentDescription = app.appName, modifier = Modifier.size(40.dp)) }; Spacer(Modifier.size(12.dp)); Text(app.appName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Column(horizontalAlignment = Alignment.End) { Text(app.routingMode.name); Text("UID ${app.uid}", style = MaterialTheme.typography.bodySmall) }
+        icon?.let { Image(bitmap = it, contentDescription = app.appName, modifier = Modifier.size(40.dp)) }; Spacer(Modifier.size(12.dp)); Text(app.appName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); Column(horizontalAlignment = Alignment.End) { Text(if (app.routingMode == RoutingMode.PROXY) "Proxy" else "Direct"); Text("UID ${app.uid}", style = MaterialTheme.typography.bodySmall) }
     } }
 }
 
