@@ -117,10 +117,12 @@ private fun MainTabs(vpnState: com.example.xrayrouting.vpn.VpnUiState, apps: Lis
     selectedNodeId: Int?, onToggle: () -> Unit, onSelect: (Int) -> Unit, onUpdate: (String) -> Unit, onSelectNode: (Int) -> Unit) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var subscriptionUrl by remember(url) { mutableStateOf(url) }
-    Scaffold(topBar = {
-        TabRow(selectedTabIndex = selectedTab) {
-            listOf("主界面", "状态", "订阅").forEachIndexed { index, title ->
-                Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
+    Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0), topBar = {
+        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+            TabRow(selectedTabIndex = selectedTab) {
+                listOf("主界面", "状态", "订阅").forEachIndexed { index, title ->
+                    Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(title) })
+                }
             }
         }
     }) { padding ->
@@ -224,7 +226,7 @@ private fun formatRate(bytesPerSecond: Long): String = when {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun AppDetailScreen(app: ObservedApp, onMode: (Int, RoutingMode) -> Unit, onBack: () -> Unit) {
-    Scaffold(topBar = { TopAppBar(title = { Text(app.appName) }, navigationIcon = { Button(onClick = onBack) { Text("←") } }) }) { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Scaffold(topBar = { TopAppBar(title = { Text(app.appName) }, navigationIcon = { Button(onClick = onBack) { Text("←") } }) }) { padding -> Column(Modifier.fillMaxSize().padding(padding).padding(24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(app.appName, style = MaterialTheme.typography.headlineSmall); Spacer(Modifier.size(8.dp)); Text(app.packageNames.joinToString()); Text("UID ${app.uid}", Modifier.padding(top = 4.dp)); Text("Connections: ${app.connectionCount}", Modifier.padding(top = 12.dp)); Text("Routing", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 24.dp))
         Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(app.routingMode == RoutingMode.DIRECT, { onMode(app.uid, RoutingMode.DIRECT) }); Text("Direct") }
         Row(verticalAlignment = Alignment.CenterVertically) { RadioButton(app.routingMode == RoutingMode.PROXY, { onMode(app.uid, RoutingMode.PROXY) }); Text("Proxy") }
